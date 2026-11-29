@@ -2,20 +2,24 @@ import { expect, test } from "../support/fixtures";
 import {
   applyProfileFromPicker,
   closeModelPicker,
+  expectAgentProfileNameDraft,
   expectComposerDoesNotName,
   expectAgentProfilesEmptyPrompt,
-  expectProfileEditTooltip,
+  expectHostAgentProfiles,
   expectComposerMode,
   expectCreateProfileFromModelRow,
   expectComposerModel,
   expectModelRowProfileActionBesideRow,
   expectModelRowSelected,
-  expectProfileEditIsPencilOnly,
   expectProfileReachableByScrolling,
   expectProfileSearchResult,
-  expectProfileVisibleForProvider,
+  expectPickerProfile,
+  expectProfilesEditLink,
+  fillAgentProfileName,
+  openEditProfileFromModelRow,
   openModelPicker,
   openAgentProfilesFromEmptyPrompt,
+  removeOpenModalAgentProfileWithConfirm,
   searchModelPicker,
   seedAgentProfiles,
   selectModelRow,
@@ -81,17 +85,16 @@ test.describe("Agent profiles in the model picker", () => {
         await expectComposerMode(page, "Load test");
       });
 
-      await test.step("the sole provider opens directly", async () => {
+      await test.step("the single-provider picker lists Profiles above the agent's models without a rail", async () => {
         await openModelPicker(page);
-        await expect(page.getByTestId("model-search-input").first()).toBeVisible();
-        await expect(page.getByTestId("sheet-header-back")).toHaveCount(0);
-        await expect(page.locator('[data-testid^="model-provider-"]')).toHaveCount(0);
-        await expectProfileVisibleForProvider(page, {
+        await expect(page.getByTestId("model-search-input").first()).toBeFocused();
+        await expect(page.getByTestId("model-picker-rail")).toHaveCount(0);
+        await expectModelRowSelected(page, { provider: "mock", modelId: "ten-second-stream" });
+        await expectPickerProfile(page, {
           name: PROFILE.name,
           summary: PROFILE_SUMMARY,
         });
-        await expectProfileEditIsPencilOnly(page);
-        await expectProfileEditTooltip(page);
+        await expectProfilesEditLink(page);
       });
 
       await test.step("applying it writes its model and mode into the composer", async () => {
@@ -110,14 +113,13 @@ test.describe("Agent profiles in the model picker", () => {
         await expectComposerDoesNotName(page, PROFILE.name);
       });
 
-      await test.step("reopening returns directly to the provider models", async () => {
+      await test.step("reopening returns to the provider models with the new model checked", async () => {
         await openModelPicker(page);
-        await expect(page.getByTestId("model-search-input").first()).toBeVisible();
-        await expectProfileVisibleForProvider(page, {
+        await expectModelRowSelected(page, { provider: "mock", modelId: "one-minute-stream" });
+        await expectPickerProfile(page, {
           name: PROFILE.name,
           summary: PROFILE_SUMMARY,
         });
-        await expectModelRowSelected(page, { provider: "mock", modelId: "one-minute-stream" });
         await closeModelPicker(page);
       });
     } finally {
@@ -146,10 +148,10 @@ test.describe("Agent profiles in the model picker", () => {
       await openModelPicker(page);
       await expectModelRowProfileActionBesideRow(page, oneMinute);
       await expectCreateProfileFromModelRow(page, oneMinute);
-      await expectComposerModel(page, "Ten second stream");
-      await openModelPicker(page);
-      await selectModelRow(page, oneMinute);
       await expectComposerModel(page, oneMinute.modelLabel);
+      await openModelPicker(page);
+      await selectModelRow(page, { provider: "mock", modelId: "ten-second-stream" });
+      await expectComposerModel(page, "Ten second stream");
     } finally {
       await workspace.cleanup();
       await seed.restore();
@@ -229,6 +231,46 @@ test.describe("Agent profiles in the model picker", () => {
       await searchModelPicker(page, "release review");
       await expectProfileSearchResult(page, { name: "Release review 01" });
       await expectProfileReachableByScrolling(page, "Release review 12");
+    } finally {
+      await workspace.cleanup();
+      await seed.restore();
+    }
+  });
+
+  test("canceling Remove in the composer profile editor keeps the editor and draft open", async ({
+    page,
+  }) => {
+    const seed = await seedAgentProfiles([PROFILE]);
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "agent-profiles-remove-cancel-",
+      title: "Agent profiles remove cancel",
+      model: "ten-second-stream",
+      modeId: "load-test",
+    });
+
+    try {
+      await openAgentRoute(page, workspace);
+      await expectComposerVisible(page);
+      await openModelPicker(page);
+      await openEditProfileFromModelRow(page, {
+        provider: "mock",
+        modelId: "one-minute-stream",
+      });
+      await fillAgentProfileName(page, "Draft name");
+
+      await test.step("canceling Remove keeps the modal and draft intact", async () => {
+        await removeOpenModalAgentProfileWithConfirm(page, "dismiss");
+        await expect(page.getByTestId("agent-profile-edit-modal")).toBeVisible();
+        await expectAgentProfileNameDraft(page, "Draft name");
+      });
+
+      await test.step("confirming Remove deletes the profile and closes the modal", async () => {
+        await removeOpenModalAgentProfileWithConfirm(page, "accept");
+        await expect(page.getByTestId("agent-profile-edit-modal")).toHaveCount(0, {
+          timeout: 30_000,
+        });
+        await expectHostAgentProfiles([]);
+      });
     } finally {
       await workspace.cleanup();
       await seed.restore();
